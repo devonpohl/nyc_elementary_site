@@ -76,6 +76,7 @@
             <div class="detail-row"><span class="detail-label">Phone</span><span id="detail-phone"></span></div>
             <div class="detail-row"><span class="detail-label">Neighborhood</span><span id="detail-nta"></span></div>
             <div class="detail-row"><span class="detail-label">Status</span><span id="detail-status"></span></div>
+            <div class="detail-row hidden" id="detail-notes-row"><span class="detail-label">Notes</span><span id="detail-notes"></span></div>
           </div>
 
           <!-- Test Scores -->
@@ -100,6 +101,7 @@
             </div>
             <div class="scores-meta" id="scores-meta"></div>
           </div>
+          <div id="detail-scores-empty" class="scores-meta hidden"></div>
 
           <div id="detail-actions">
             <label for="preference-select">Preference:</label>
@@ -225,7 +227,9 @@
                 NYS Grades 3-8 ELA &amp; Math assessment results.
                 Excel files downloaded and processed via Python (openpyxl) into per-school JSON keyed by DBN, year, subject, and grade.
                 Proficiency = % scoring Level 3 + Level 4.
-                Currently using seed data; replace with real InfoHub download via <code>scripts/download-scores.sh</code> and <code>scripts/process-scores.py</code>.
+                District schools: InfoHub 2018&ndash;2026 (2020/21 not tested). Charter schools (not in InfoHub files) and a few suppressed totals:
+                <a href="https://infohub.nyced.org/reports/students-and-schools/school-quality/school-quality-reports-and-resources/school-quality-reports-citywide-results" target="_blank" rel="noopener">School Quality Reports</a>
+                (all-grades % only), currently for Districts 13 &amp; 15. Last refreshed Dec 10, 2026.
               </div>
             </div>
 

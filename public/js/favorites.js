@@ -30,6 +30,7 @@ window.Favorites = (function () {
   let favorites = {};
   let currentDetail = null; // system_code of school shown in detail panel
   let testScores = null;    // loaded from /data/test-scores.json
+  let currentProps = null;  // properties of the school in the detail panel
 
   /* ────────────────── Init ────────────────── */
 
@@ -204,6 +205,12 @@ window.Favorites = (function () {
     document.getElementById('detail-phone').textContent = props.phone || '—';
     document.getElementById('detail-nta').textContent = props.NTA_name || '—';
     document.getElementById('detail-status').textContent = props.status || '—';
+    const notesRow = document.getElementById('detail-notes-row');
+    if (notesRow) {
+      document.getElementById('detail-notes').textContent = props.notes || '';
+      notesRow.classList.toggle('hidden', !props.notes);
+    }
+    currentProps = props;
 
     // Set preference selector
     const fav = favorites[systemCode];
@@ -329,7 +336,7 @@ window.Favorites = (function () {
       const res = await fetch('/data/test-scores.json');
       if (!res.ok) return;
       testScores = await res.json();
-      console.log(`Loaded test scores for ${Object.keys(testScores).length} schools`);
+      console.log(`Loaded test scores for ${Object.keys(testScores).filter(k => k !== '_meta').length} schools`);
       // Re-render if detail panel is open
       if (currentDetail) {
         renderScores(currentDetail);
@@ -341,34 +348,44 @@ window.Favorites = (function () {
 
   function renderScores(systemCode) {
     const container = document.getElementById('detail-scores');
+    const emptyEl = document.getElementById('detail-scores-empty');
     if (!container) return;
 
-    const schoolScores = testScores ? testScores[systemCode] : null;
-    if (!schoolScores) {
-      container.classList.add('hidden');
-      return;
-    }
+    const schoolScores = testScores && systemCode !== '_meta' ? testScores[systemCode] : null;
+    const years = schoolScores ? Object.keys(schoolScores).sort().reverse() : [];
 
-    // Find most recent year with data
-    const years = Object.keys(schoolScores).sort().reverse();
     if (years.length === 0) {
       container.classList.add('hidden');
+      if (emptyEl) {
+        // Explain the gap instead of silently hiding the block
+        const grades = (currentProps && currentProps.grades) || '';
+        const testedGrade = /\b0[3-8]\b/.test(grades);
+        let msg = '';
+        if (testScores && currentProps && currentProps.district) {
+          if (!testedGrade && grades) msg = 'No state test results: this school does not yet serve a tested grade (3–8).';
+          else if (/^75/.test(systemCode)) msg = 'No state test results published (District 75 schools are excluded from the school-level files).';
+          else msg = 'No state test results on file for this school.';
+        }
+        emptyEl.textContent = msg;
+        emptyEl.classList.toggle('hidden', !msg);
+      }
       return;
     }
+    if (emptyEl) emptyEl.classList.add('hidden');
 
     const latestYear = years[0];
     const latestData = schoolScores[latestYear];
     container.classList.remove('hidden');
 
-    // Render ELA
     renderSubjectScores('ela', latestData.ELA, schoolScores, years, 'ELA');
-    // Render Math
     renderSubjectScores('math', latestData.Math, schoolScores, years, 'Math');
 
     // Meta line
     const tested = latestData.ELA?.All?.tested || latestData.Math?.All?.tested || '?';
+    const fromSqr = latestData.ELA?.All?.source === 'sqr' || latestData.Math?.All?.source === 'sqr';
     document.getElementById('scores-meta').textContent =
-      `${latestYear} · ${tested} students tested · NYS Grades 3–8 Assessments`;
+      `${latestYear} · ${tested} students tested · ` +
+      (fromSqr ? 'NYC School Quality Report (all grades only)' : 'NYS Grades 3–8 Assessments');
   }
 
   function renderSubjectScores(prefix, subjectData, allYears, yearList, subjectKey) {
@@ -376,20 +393,24 @@ window.Favorites = (function () {
     const gradesEl = document.getElementById(`scores-${prefix}-grades`);
     const trendEl = document.getElementById(`scores-${prefix}-trend`);
 
-    if (!subjectData || !subjectData.All) {
-      pctEl.textContent = 'N/A';
+    const all = subjectData && subjectData.All;
+    const pct = all ? all.pct_proficient : null;
+
+    if (pct == null) {
+      // Suppressed (small n) or missing — show per-grade bars if we have them
+      pctEl.textContent = all && all.suppressed ? 'Suppr.' : 'N/A';
+      pctEl.title = all && all.suppressed
+        ? 'Total suppressed by DOE to protect student privacy (a grade had 5 or fewer test-takers).'
+        : '';
       pctEl.className = 'scores-headline';
-      gradesEl.innerHTML = '';
-      trendEl.innerHTML = '';
-      return;
+    } else {
+      pctEl.textContent = Math.round(pct) + '%';
+      pctEl.title = '';
+      pctEl.className = 'scores-headline ' + scoreColorClass(pct, 'score-');
     }
 
-    const pct = subjectData.All.pct_proficient;
-    pctEl.textContent = Math.round(pct) + '%';
-    pctEl.className = 'scores-headline ' + scoreColorClass(pct, 'score-');
-
     // Per-grade bars
-    const grades = ['3', '4', '5', '6', '7', '8'].filter(g => subjectData[g]);
+    const grades = subjectData ? ['3', '4', '5', '6', '7', '8'].filter(g => subjectData[g]) : [];
     let gradesHtml = '';
     for (const g of grades) {
       const gPct = subjectData[g].pct_proficient;
@@ -405,40 +426,30 @@ window.Favorites = (function () {
     }
     gradesEl.innerHTML = gradesHtml;
 
-    // 3-year trend
-    if (yearList.length >= 2) {
-      // pct is already the latest year's value (extracted above)
-      const latestPct = pct;
-      const prevPct = allYears[yearList[1]]?.[subjectKey]?.All?.pct_proficient;
-      if (latestPct != null && prevPct != null) {
-        const delta = latestPct - prevPct;
-        const absDelta = Math.abs(delta).toFixed(1);
-        let arrowClass, arrowChar;
-        if (delta > 1) {
-          arrowClass = 'up'; arrowChar = '▲';
-        } else if (delta < -1) {
-          arrowClass = 'down'; arrowChar = '▼';
-        } else {
-          arrowClass = 'flat'; arrowChar = '▬';
-        }
+    // Trend vs. previous tested year (2019 → 2022 skips the COVID gap)
+    trendEl.innerHTML = '';
+    if (pct == null || yearList.length < 2) return;
+    const prevPct = allYears[yearList[1]]?.[subjectKey]?.All?.pct_proficient;
+    if (prevPct == null) return;
 
-        // Build mini sparkline text
-        const trendYears = yearList.slice(0, 3).reverse();
-        const trendPcts = trendYears.map(y =>
-          allYears[y]?.[subjectKey]?.All?.pct_proficient
-        ).filter(v => v != null);
-        const sparkText = trendPcts.map(v => Math.round(v) + '%').join(' → ');
+    const delta = pct - prevPct;
+    const absDelta = Math.abs(delta).toFixed(1);
+    let arrowClass, arrowChar;
+    if (delta > 1) { arrowClass = 'up'; arrowChar = '▲'; }
+    else if (delta < -1) { arrowClass = 'down'; arrowChar = '▼'; }
+    else { arrowClass = 'flat'; arrowChar = '▬'; }
 
-        trendEl.innerHTML = `
-          <span class="trend-arrow ${arrowClass}">${arrowChar}</span>
-          <span>${delta > 0 ? '+' : ''}${absDelta}pp</span>
-          <span style="margin-left:4px;font-size:10px;color:#94a3b8">${sparkText}</span>`;
-      } else {
-        trendEl.innerHTML = '';
-      }
-    } else {
-      trendEl.innerHTML = '';
-    }
+    const trendYears = yearList.slice(0, 3).reverse();
+    const sparkText = trendYears
+      .map(y => allYears[y]?.[subjectKey]?.All?.pct_proficient)
+      .filter(v => v != null)
+      .map(v => Math.round(v) + '%')
+      .join(' → ');
+
+    trendEl.innerHTML = `
+      <span class="trend-arrow ${arrowClass}">${arrowChar}</span>
+      <span>${delta > 0 ? '+' : ''}${absDelta}pp</span>
+      <span style="margin-left:4px;font-size:10px;color:#94a3b8">${sparkText}</span>`;
   }
 
   function scoreColorClass(pct, prefix) {
